@@ -24,7 +24,6 @@ import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.Toast
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.view.InputDevice
@@ -2361,11 +2360,9 @@ fun XServerScreen(
                 ui.touchMouse = TouchMouse(getxServer())
                 ui.keyboard = Keyboard(getxServer()).apply {
                     setOnLayoutChangedListener { russian ->
-                        Toast.makeText(
-                            context,
-                            if (russian) "Раскладка: русская" else "Раскладка: английская",
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        SnackbarManager.show(
+                            if (russian) "Раскладка: русская" else "Раскладка: английская"
+                        )
                     }
                 }
                 if (!bootToContainer) {

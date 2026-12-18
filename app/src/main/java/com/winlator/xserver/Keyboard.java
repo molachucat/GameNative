@@ -6,6 +6,7 @@ import android.view.KeyEvent;
 
 import androidx.collection.ArraySet;
 
+import com.winlator.xserver.events.MappingNotify;
 // import com.winlator.inputcontrols.ExternalController;
 
 import java.util.ArrayList;
@@ -94,14 +95,45 @@ public class Keyboard {
         }
     }
 
-    private static char mapRussianChar(KeyEvent event) {
-        int keyCode = event.getKeyCode();
-        if (keyCode < 0 || keyCode >= RU_CHARS.length) return 0;
-        boolean shift = event.isShiftPressed();
-        if (keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z && event.isCapsLockOn()) {
-            shift = !shift;
+    /** Latin snapshot of keysyms, restored when switching back from Russian. */
+    private int[] latinKeysyms;
+    private boolean russianKeysymsApplied = false;
+
+    /**
+     * Fork: remap the X keyboard keysyms themselves instead of injecting characters.
+     * Physical keycodes stay the same, so games that read scancodes keep WASD movement,
+     * while text fields translate the keysyms to Cyrillic (like a real Russian layout).
+     */
+    private void applyLayout(boolean russian) {
+        if (russian == russianKeysymsApplied) return;
+        if (latinKeysyms == null) latinKeysyms = keysyms.clone();
+        if (russian) {
+            for (int keyCode = 0; keyCode < keycodeMap.length && keyCode < RU_CHARS.length; keyCode++) {
+                char normal = RU_CHARS[keyCode];
+                if (normal == 0) continue;
+                XKeycode xKeycode = keycodeMap[keyCode];
+                if (xKeycode == null) continue;
+                setKeysyms(xKeycode.getId(), keysymForCodePoint(normal), keysymForCodePoint(RU_SHIFTED_CHARS[keyCode]));
+            }
+        } else {
+            System.arraycopy(latinKeysyms, 0, keysyms, 0, keysyms.length);
         }
-        return shift ? RU_SHIFTED_CHARS[keyCode] : RU_CHARS[keyCode];
+        russianKeysymsApplied = russian;
+        notifyMappingChanged();
+    }
+
+    private void notifyMappingChanged() {
+        MappingNotify event = new MappingNotify(MappingNotify.Request.KEYBOARD, (byte) MIN_KEYCODE, KEYS_COUNT);
+        Window root = xServer.windowManager.rootWindow;
+        if (root != null) root.sendEvent(event);
+        Window focused = xServer.windowManager.getFocusedWindow();
+        if (focused != null && focused != root) focused.sendEvent(event);
+    }
+
+    private void setRussianLayout(boolean russian) {
+        russianLayout = russian;
+        applyLayout(russian);
+        notifyLayoutChanged();
     }
 
     public void setOnLayoutChangedListener(OnLayoutChangedListener listener) {
@@ -279,31 +311,18 @@ public class Keyboard {
 
         if (action == KeyEvent.ACTION_DOWN) {
             // Fork: the game captures the keyboard, so Android's own layout switch shortcut
-            // (Ctrl+Space) never reaches the system. Alt+Shift toggles between English (US)
-            // and Russian here; Cyrillic is typed as characters, everything else keeps using
-            // positional X keycodes (hold WASD, Ctrl shortcuts).
+            // (Ctrl+Space) never reaches the system. Alt+Shift toggles the X keysym map between
+            // English (US) and Russian here; physical keycodes stay positional, so movement
+            // keys keep working while text fields receive Cyrillic.
             if (!event.isCtrlPressed() && !event.isMetaPressed() &&
                     ((shiftKey && event.isAltPressed()) || (altKey && event.isShiftPressed()))) {
                 if (event.getRepeatCount() == 0 && layoutToggleArmed) {
                     layoutToggleArmed = false;
-                    russianLayout = !russianLayout;
-                    notifyLayoutChanged();
+                    setRussianLayout(!russianLayout);
                 }
                 return true;
             }
 
-            if (russianLayout && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) {
-                char character = mapRussianChar(event);
-                if (character != 0) {
-                    int index = (((xKeycode.getId() & 0xff) - MIN_KEYCODE) * KEYSYMS_PER_KEYCODE)
-                            + (event.isShiftPressed() ? 1 : 0);
-                    int usKeysym = index >= 0 && index < keysyms.length ? keysyms[index] : 0;
-                    int usChar = usKeysym > 0 && usKeysym <= 0x7f ? usKeysym : 0;
-                    if (character != usChar && xServer.injectCharacter(character)) {
-                        return true;
-                    }
-                }
-            }
             xServer.injectKeyPress(xKeycode);
         } else if (action == KeyEvent.ACTION_UP) {
             if (shiftKey || altKey) layoutToggleArmed = true;
@@ -518,6 +537,7 @@ public class Keyboard {
         keyboard.setKeysyms(XKeycode.KEY_F12.getId(), 65481, 0);
         keyboard.setKeysyms(XKeycode.KEY_NUM_LOCK.getId(), 65407, 0);
         keyboard.setKeysyms(XKeycode.KEY_CAPS_LOCK.getId(), 65509, 0);
+        if (russianLayout) keyboard.applyLayout(true);
         return keyboard;
     }
 
