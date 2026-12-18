@@ -31,6 +31,91 @@ public class Keyboard {
         void onKeyRelease(byte keycode);
     }
 
+    /** Fork: notifies the UI when Alt+Shift switches the physical keyboard layout. */
+    public interface OnLayoutChangedListener {
+        void onLayoutChanged(boolean russian);
+    }
+
+    /** Fork: layout chosen with Alt+Shift; shared by keyboard instances for the app's lifetime. */
+    private static boolean russianLayout = false;
+    private boolean layoutToggleArmed = true;
+    private OnLayoutChangedListener onLayoutChangedListener;
+
+    /** Russian ЙЦУКЕН characters typed by physical keys, indexed by Android key code. */
+    private static final char[] RU_CHARS = new char[KeyEvent.getMaxKeyCode() + 1];
+    private static final char[] RU_SHIFTED_CHARS = new char[KeyEvent.getMaxKeyCode() + 1];
+    private static final int[] LETTER_KEYCODES = {
+            KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_R,
+            KeyEvent.KEYCODE_T, KeyEvent.KEYCODE_Y, KeyEvent.KEYCODE_U, KeyEvent.KEYCODE_I,
+            KeyEvent.KEYCODE_O, KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S,
+            KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_G, KeyEvent.KEYCODE_H,
+            KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_L, KeyEvent.KEYCODE_Z,
+            KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_V, KeyEvent.KEYCODE_B,
+            KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_M,
+    };
+
+    static {
+        mapLetters(RU_CHARS, RU_SHIFTED_CHARS, "йцукенгшщзфывапролдячсмить");
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_GRAVE, 'ё', 'Ё');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_1, '1', '!');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_2, '2', '"');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_3, '3', '№');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_4, '4', ';');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_5, '5', '%');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_6, '6', ':');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_7, '7', '?');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_8, '8', '*');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_9, '9', '(');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_0, '0', ')');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_MINUS, '-', '_');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_EQUALS, '=', '+');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_LEFT_BRACKET, 'х', 'Х');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_RIGHT_BRACKET, 'ъ', 'Ъ');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_BACKSLASH, '\\', '/');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_SEMICOLON, 'ж', 'Ж');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_APOSTROPHE, 'э', 'Э');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_COMMA, 'б', 'Б');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_PERIOD, 'ю', 'Ю');
+        map(RU_CHARS, RU_SHIFTED_CHARS, KeyEvent.KEYCODE_SLASH, '.', ',');
+    }
+
+    private static void mapLetters(char[] chars, char[] shiftedChars, String letters) {
+        for (int i = 0; i < LETTER_KEYCODES.length && i < letters.length(); i++) {
+            char lower = letters.charAt(i);
+            chars[LETTER_KEYCODES[i]] = lower;
+            shiftedChars[LETTER_KEYCODES[i]] = Character.toUpperCase(lower);
+        }
+    }
+
+    private static void map(char[] chars, char[] shiftedChars, int keyCode, char normal, char shifted) {
+        if (keyCode >= 0 && keyCode < chars.length) {
+            chars[keyCode] = normal;
+            shiftedChars[keyCode] = shifted;
+        }
+    }
+
+    private static char mapRussianChar(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        if (keyCode < 0 || keyCode >= RU_CHARS.length) return 0;
+        boolean shift = event.isShiftPressed();
+        if (keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z && event.isCapsLockOn()) {
+            shift = !shift;
+        }
+        return shift ? RU_SHIFTED_CHARS[keyCode] : RU_CHARS[keyCode];
+    }
+
+    public void setOnLayoutChangedListener(OnLayoutChangedListener listener) {
+        this.onLayoutChangedListener = listener;
+    }
+
+    public boolean isRussianLayout() {
+        return russianLayout;
+    }
+
+    private void notifyLayoutChanged() {
+        if (onLayoutChangedListener != null) onLayoutChangedListener.onLayoutChanged(russianLayout);
+    }
+
     public Keyboard(XServer xServer) {
         this.xServer = xServer;
     }
@@ -189,27 +274,39 @@ public class Keyboard {
         if (xKeycode == null)
             return false;
 
+        boolean shiftKey = keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT;
+        boolean altKey = keyCode == KeyEvent.KEYCODE_ALT_LEFT || keyCode == KeyEvent.KEYCODE_ALT_RIGHT;
+
         if (action == KeyEvent.ACTION_DOWN) {
-            // Physical keyboards report characters of the layout selected in Android's keyboard
-            // settings (e.g. Russian) through getUnicodeChar(); the keymap below is US-only.
-            // When the layout character differs from what this X keycode types in US layout
-            // (Cyrillic letters, Russian punctuation on shifted digits, etc.), type it as a
-            // keysym so text fields receive it. ASCII characters matching US layout and
-            // shortcut-modified keys keep using positional X keycodes (holding WASD, Ctrl+C).
-            if (!event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) {
-                int unicode = event.getUnicodeChar();
-                if (unicode > 0x1f && unicode != 0x7f && !Character.isISOControl(unicode)) {
+            // Fork: the game captures the keyboard, so Android's own layout switch shortcut
+            // (Ctrl+Space) never reaches the system. Alt+Shift toggles between English (US)
+            // and Russian here; Cyrillic is typed as characters, everything else keeps using
+            // positional X keycodes (hold WASD, Ctrl shortcuts).
+            if (!event.isCtrlPressed() && !event.isMetaPressed() &&
+                    ((shiftKey && event.isAltPressed()) || (altKey && event.isShiftPressed()))) {
+                if (event.getRepeatCount() == 0 && layoutToggleArmed) {
+                    layoutToggleArmed = false;
+                    russianLayout = !russianLayout;
+                    notifyLayoutChanged();
+                }
+                return true;
+            }
+
+            if (russianLayout && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) {
+                char character = mapRussianChar(event);
+                if (character != 0) {
                     int index = (((xKeycode.getId() & 0xff) - MIN_KEYCODE) * KEYSYMS_PER_KEYCODE)
                             + (event.isShiftPressed() ? 1 : 0);
                     int usKeysym = index >= 0 && index < keysyms.length ? keysyms[index] : 0;
                     int usChar = usKeysym > 0 && usKeysym <= 0x7f ? usKeysym : 0;
-                    if (unicode != usChar && xServer.injectCharacter(unicode)) {
+                    if (character != usChar && xServer.injectCharacter(character)) {
                         return true;
                     }
                 }
             }
             xServer.injectKeyPress(xKeycode);
         } else if (action == KeyEvent.ACTION_UP) {
+            if (shiftKey || altKey) layoutToggleArmed = true;
             xServer.injectKeyRelease(xKeycode);
         }
 
