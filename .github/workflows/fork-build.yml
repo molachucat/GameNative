@@ -1,0 +1,66 @@
+name: Fork build (legacy release, debug-signed)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "fix/physical-keyboard-text" ]
+
+concurrency:
+  group: fork-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Check out leveldb + snappy submodules
+      run: git submodule update --init --recursive iq80-leveldb/upstream snappy-java/upstream
+
+    - name: Add swap
+      run: |
+        sudo fallocate -l 8G /mnt/swapfile.ci
+        sudo chmod 600 /mnt/swapfile.ci
+        sudo mkswap /mnt/swapfile.ci
+        sudo swapon /mnt/swapfile.ci
+        free -m
+
+    - name: Set up Java 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+
+    - name: Inject dummy credentials
+      run: |
+        cat <<EOF > local.properties
+        POSTHOG_API_KEY=dummy
+        POSTHOG_HOST=https://us.i.posthog.com
+        STEAMGRIDDB_API_KEY=dummy
+        CLOUD_PROJECT_NUMBER=0
+        EOF
+
+    - name: Validate Gradle wrapper
+      uses: gradle/actions/wrapper-validation@v4
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v4
+
+    - name: Build legacy release APK
+      run: ./gradlew -Pkotlin.daemon.jvmargs=-Xmx4g :app:assembleLegacyRelease
+
+    - name: Collect APK
+      run: |
+        find app/build/outputs/apk -name '*.apk' -print
+        mkdir -p fork-out
+        cp app/build/outputs/apk/legacy/release/*.apk fork-out/GameNative-legacy-release.apk
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: GameNative-legacy-release
+        path: fork-out/GameNative-legacy-release.apk
