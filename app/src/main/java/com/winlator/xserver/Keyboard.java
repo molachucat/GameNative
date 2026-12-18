@@ -192,12 +192,20 @@ public class Keyboard {
         if (action == KeyEvent.ACTION_DOWN) {
             // Physical keyboards report characters of the layout selected in Android's keyboard
             // settings (e.g. Russian) through getUnicodeChar(); the keymap below is US-only.
-            // Type such characters as keysyms so text fields receive them, while ASCII and
-            // shortcut-modified keys keep using positional X keycodes (game controls, Ctrl+C).
+            // When the layout character differs from what this X keycode types in US layout
+            // (Cyrillic letters, Russian punctuation on shifted digits, etc.), type it as a
+            // keysym so text fields receive it. ASCII characters matching US layout and
+            // shortcut-modified keys keep using positional X keycodes (holding WASD, Ctrl+C).
             if (!event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) {
                 int unicode = event.getUnicodeChar();
-                if (unicode > 0x7f && !Character.isISOControl(unicode) && xServer.injectCharacter(unicode)) {
-                    return true;
+                if (unicode > 0x1f && unicode != 0x7f && !Character.isISOControl(unicode)) {
+                    int index = (((xKeycode.getId() & 0xff) - MIN_KEYCODE) * KEYSYMS_PER_KEYCODE)
+                            + (event.isShiftPressed() ? 1 : 0);
+                    int usKeysym = index >= 0 && index < keysyms.length ? keysyms[index] : 0;
+                    int usChar = usKeysym > 0 && usKeysym <= 0x7f ? usKeysym : 0;
+                    if (unicode != usChar && xServer.injectCharacter(unicode)) {
+                        return true;
+                    }
                 }
             }
             xServer.injectKeyPress(xKeycode);

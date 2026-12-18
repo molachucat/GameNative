@@ -178,7 +178,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            // Fork: sign with the persistent fork key when configured, so rebuilt APKs
+            // can be installed over the previous fork build (same signature).
+            signingConfig = signingConfigs.getByName(if (keystoreProperties != null) "pluvia" else "debug")
         }
         create("release-signed") {
             isMinifyEnabled = true

@@ -50,6 +50,19 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v4
 
+    - name: Configure fork keystore
+      env:
+        FORK_KEYSTORE_B64: ${{ secrets.FORK_KEYSTORE_B64 }}
+      run: |
+        mkdir -p app/keystores
+        echo "$FORK_KEYSTORE_B64" | base64 --decode > app/keystores/keystore
+        cat <<EOF > app/keystores/keystore.properties
+        storeFile=keystores/keystore
+        keyAlias=fork
+        storePassword=gamenativefork
+        keyPassword=gamenativefork
+        EOF
+
     - name: Build legacy release APK
       run: ./gradlew -Pkotlin.daemon.jvmargs=-Xmx4g :app:assembleLegacyRelease
 
